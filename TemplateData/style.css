@@ -228,6 +228,8 @@ body.webar-external-ar #webar-camerafeed {
   color: var(--webar-text);
   font: inherit;
   text-transform: uppercase;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .webar-secondary-btn {

@@ -65,6 +65,7 @@
       </div>
     </div>
 
+    <script src="TemplateData/room-server.js"></script>
     <script>
       // WebXR spec expects premultiplied alpha for XRWebGLLayer compositing on Android Chrome,
       // and alpha: true allows Unity's canvas to composite transparently over #webar-camerafeed on iOS Safari.
@@ -510,12 +511,24 @@
         var controller = new AbortController();
         var timeout = setTimeout(function () { controller.abort(); }, 8000);
         try {
-          var response = await fetch("/api/room/" + action, {
+          var server = new URL(window.WEB_MULTIPLAYER_SERVER || roomUrl.origin);
+          if (server.origin !== roomUrl.origin && server.protocol !== "https:") {
+            roomStatus.textContent = "The hosted room server URL must use HTTPS.";
+            return;
+          }
+          var response = await fetch(new URL("/api/room/" + action, server), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(code ? { room: code } : {}),
             signal: controller.signal
           });
+          var contentType = response.headers.get("content-type") || "";
+          if (!contentType.includes("application/json")) {
+            roomStatus.textContent = response.status >= 500
+              ? "The room server is unavailable. Try again in a moment."
+              : "This site is serving the Web build, but the multiplayer room API is missing.";
+            return;
+          }
           var result = await response.json();
           if (!response.ok || !roomPattern.test(result.room || "")) {
             roomStatus.textContent = result.error || "Could not open the room.";
@@ -530,10 +543,11 @@
           selectedRoomPanel.hidden = false;
           changeRoomButton.disabled = !sceneReady;
           roomStatus.textContent = sceneReady ? "" : "Opening AR scene…";
+          var selection = JSON.stringify({ room: selectedRoom, server: server.origin });
           if (sceneReady) {
-            unityInstance.SendMessage("AR_HUD_Canvas", "JoinRoom", selectedRoom);
+            unityInstance.SendMessage("AR_HUD_Canvas", "JoinWebRoom", selection);
           } else {
-            unityInstance.SendMessage("RoomLobby", "OpenRoom", selectedRoom);
+            unityInstance.SendMessage("RoomLobby", "OpenWebRoom", selection);
           }
           updateARButtonState();
         } catch (error) {

@@ -1,0 +1,141 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+
+const memberTimeout = 45_000;
+const roomTimeout = 30 * 60_000;
+const maxObjects = 100;
+const maxRooms = 200;
+const maxMembers = 32;
+const maxWriters = 256;
+const roomCode = /^[A-Z0-9-]{3,20}$/;
+const clientId = /^[a-f0-9]{32}$/;
+
+export function createRooms(now = Date.now) {
+  const rooms = new Map();
+
+  function prune(time) {
+    for (const [code, room] of rooms) {
+      if (time - room.lastSeen >= roomTimeout) {
+        rooms.delete(code);
+        continue;
+      }
+      for (const [id, member] of room.members) {
+        if (time - member.lastSeen >= memberTimeout) room.members.delete(id);
+      }
+    }
+  }
+
+  function newRoom(code, time) {
+    const room = {
+      instance: randomUUID(), revision: 0, lastSeen: time,
+      members: new Map(), objects: new Map(), receipts: new Map(),
+    };
+    rooms.set(code, room);
+    return room;
+  }
+
+  function create() {
+    const time = now();
+    prune(time);
+    if (rooms.size >= maxRooms) return { status: 503, body: { error: 'Room capacity reached.' } };
+    let code;
+    do { code = randomBytes(3).toString('hex').toUpperCase(); } while (rooms.has(code));
+    newRoom(code, time);
+    return { status: 201, body: { room: code } };
+  }
+
+  function join(request) {
+    const code = request?.room;
+    if (typeof code !== 'string' || !roomCode.test(code)) {
+      return { status: 400, body: { error: 'Enter a valid room code.' } };
+    }
+    prune(now());
+    const room = rooms.get(code);
+    if (!room) return { status: 404, body: { error: 'Room not found. Check the code or create a room.' } };
+    if (room.members.size >= maxMembers) return { status: 409, body: { error: 'This room is full.' } };
+    return { status: 200, body: { room: code } };
+  }
+
+  function sync(request) {
+    if (!request || typeof request.room !== 'string' || !roomCode.test(request.room) ||
+        typeof request.client !== 'string' || !clientId.test(request.client)) {
+      return { status: 400, body: { error: 'Invalid room code or client ID.' } };
+    }
+    const { operation } = request;
+    if (operation != null && !validOperation(operation)) {
+      return { status: 400, body: { error: 'Invalid room operation.' } };
+    }
+
+    const time = now();
+    prune(time);
+    let room = rooms.get(request.room);
+    if (!room) {
+      if (request.existingOnly === true) {
+        return { status: 404, body: { error: 'This room has ended. Return to the menu to join or create a room.' } };
+      }
+      if (rooms.size >= maxRooms) return { status: 503, body: { error: 'Room capacity reached.' } };
+      room = newRoom(request.room, time);
+    }
+    if (!room.members.has(request.client) && room.members.size >= maxMembers) {
+      return { status: 409, body: { error: 'This room is full.' } };
+    }
+    room.members.set(request.client, { lastSeen: time });
+    room.lastSeen = time;
+
+    const warning = operation == null ? '' : applyOperation(room, request.client, operation);
+    const changed = request.instance !== room.instance || request.revision !== room.revision;
+    return {
+      status: 200,
+      body: {
+        instance: room.instance, revision: room.revision, players: room.members.size,
+        changed, objects: changed ? [...room.objects.values()] : [], warning,
+      },
+    };
+  }
+
+  return { create, join, sync };
+}
+
+function applyOperation(room, owner, operation) {
+  const receipt = room.receipts.get(owner);
+  if (receipt && operation.sequence <= receipt.sequence) {
+    return operation.sequence === receipt.sequence ? receipt.warning : '';
+  }
+  if (!receipt && room.receipts.size >= maxWriters) return 'This room has reached its participant limit.';
+
+  let warning = '';
+  if (operation.kind === 'clear') {
+    for (const [id, object] of room.objects) {
+      if (object.owner === owner) {
+        room.objects.delete(id);
+        room.revision++;
+      }
+    }
+  } else if (room.objects.size >= maxObjects) {
+    warning = 'The room is full. Clear some of your objects to make space.';
+  } else {
+    const id = owner + '-' + operation.sequence;
+    const { x, y, z } = operation.position;
+    const q = operation.rotation;
+    const length = Math.hypot(q.x, q.y, q.z, q.w);
+    const rotation = { x: q.x / length, y: q.y / length, z: q.z / length, w: q.w / length };
+    room.objects.set(id, { id, owner, position: { x, y, z }, rotation });
+    room.revision++;
+  }
+  room.receipts.set(owner, { sequence: operation.sequence, warning });
+  return warning;
+}
+
+function validOperation(operation) {
+  if (!Number.isSafeInteger(operation.sequence) || operation.sequence < 1) return false;
+  if (operation.kind === 'clear') return true;
+  if (operation.kind !== 'place') return false;
+  const { position, rotation } = operation;
+  if (!finiteAxes(position, ['x', 'y', 'z'], 200) || !finiteAxes(rotation, ['x', 'y', 'z', 'w'], 1.01)) {
+    return false;
+  }
+  return Math.hypot(rotation.x, rotation.y, rotation.z, rotation.w) > 0.5;
+}
+
+function finiteAxes(value, axes, limit) {
+  return value != null && axes.every(axis => Number.isFinite(value[axis]) && Math.abs(value[axis]) <= limit);
+}

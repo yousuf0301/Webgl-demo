@@ -2,14 +2,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 
 const memberTimeout = 45_000;
 const roomTimeout = 30 * 60_000;
-const maxObjects = 100;
 const maxRooms = 200;
 const maxMembers = 32;
 const maxWriters = 256;
 const roomCode = /^[A-Z0-9-]{3,20}$/;
 const clientId = /^[a-f0-9]{32}$/;
 
-export function createRooms(now = Date.now) {
+export function createRooms(now = Date.now, apartmentUrl = '') {
   const rooms = new Map();
 
   function prune(time) {
@@ -86,7 +85,7 @@ export function createRooms(now = Date.now) {
     return {
       status: 200,
       body: {
-        instance: room.instance, revision: room.revision, players: room.members.size,
+        instance: room.instance, revision: room.revision, players: room.members.size, apartmentUrl,
         changed, objects: changed ? [...room.objects.values()] : [], warning,
       },
     };
@@ -110,8 +109,8 @@ function applyOperation(room, owner, operation) {
         room.revision++;
       }
     }
-  } else if (room.objects.size >= maxObjects) {
-    warning = 'The room is full. Clear some of your objects to make space.';
+  } else if (room.objects.size > 0) {
+    warning = 'This room already has a placed apartment.';
   } else {
     const id = owner + '-' + operation.sequence;
     const { x, y, z } = operation.position;

@@ -13,7 +13,7 @@ const rotation = { x: 0, y: 0.6, z: 0, w: 0.8 };
 const place = sequence => ({ kind: 'place', sequence, position, rotation });
 const clear = sequence => ({ kind: 'clear', sequence });
 
-test('two clients share placement, late joiners receive both objects, and rooms stay isolated', async t => {
+test('simultaneous placement accepts one apartment, late joiners receive it, and rooms stay isolated', async t => {
   const server = createApp(tmpdir()).listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
@@ -30,20 +30,30 @@ test('two clients share placement, late joiners receive both objects, and rooms 
   const initial = await sync(alice);
   assert.deepEqual(initial.objects, []);
   assert.equal(initial.players, 1);
-  const first = await sync(alice, { operation: place(1) });
-  assert.deepEqual(first.objects[0].position, position);
-  assert.deepEqual(first.objects[0].rotation, rotation);
-  const second = await sync(bob, { operation: place(1) });
-  assert.equal(second.players, 2);
-  assert.deepEqual(second.objects.map(object => object.owner), [alice, bob]);
-  assert.deepEqual((await sync(carol)).objects, second.objects);
+  const attempts = await Promise.all([
+    sync(alice, { operation: place(1) }),
+    sync(bob, { operation: place(1) }),
+  ]);
+  assert.equal(attempts.filter(snapshot => snapshot.warning === '').length, 1);
+  assert.ok(attempts.some(snapshot => snapshot.warning === 'This room already has a placed apartment.'));
+  assert.deepEqual(attempts[0].objects, attempts[1].objects);
+  assert.equal(attempts[0].objects.length, 1);
+  const [apartment] = attempts[0].objects;
+  assert.deepEqual(apartment.position, position);
+  assert.deepEqual(apartment.rotation, rotation);
+  const lateJoin = await sync(carol);
+  assert.equal(lateJoin.players, 3);
+  assert.deepEqual(lateJoin.objects, [apartment]);
   assert.deepEqual((await sync(carol, { room: 'OTHER-ROOM' })).objects, []);
 
-  const heartbeat = await sync(alice, { instance: second.instance, revision: second.revision });
+  const heartbeat = await sync(alice, { instance: lateJoin.instance, revision: lateJoin.revision });
   assert.equal(heartbeat.changed, false);
   assert.equal(heartbeat.players, 3);
   assert.deepEqual(heartbeat.objects, []);
-  assert.deepEqual((await sync(alice, { operation: clear(2) })).objects.map(object => object.owner), [bob]);
+  const otherPlayer = apartment.owner === alice ? bob : alice;
+  assert.deepEqual((await sync(otherPlayer, { operation: clear(2) })).objects, [apartment]);
+  assert.deepEqual((await sync(apartment.owner, { operation: clear(2) })).objects, []);
+  assert.deepEqual((await sync(otherPlayer, { operation: place(3) })).objects.map(object => object.owner), [otherPlayer]);
 });
 
 test('placement retries and delayed operations remain idempotent across a clear', () => {
@@ -128,4 +138,21 @@ test('the published Web origin can preflight and create a room on another host',
   assert.equal(created.headers.get('Vary'), 'Origin');
   const denied = await fetch(url, { method: 'OPTIONS', headers: { Origin: 'https://other.example' } });
   assert.equal(denied.headers.get('Access-Control-Allow-Origin'), null);
+});
+
+test('the room API shares its HTTPS apartment URL with every client', async t => {
+  const modelUrl = 'https://storage.example.test/storage/v1/object/public/models/appartement.glb';
+  const server = createApp(tmpdir(), '', modelUrl).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/room/sync';
+  const responses = await Promise.all([alice, bob].map(client => fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ room: 'ROOM', client }),
+  })));
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).apartmentUrl, modelUrl);
+  }
 });

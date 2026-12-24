@@ -11,8 +11,9 @@ const types = {
   '.wasm': 'application/wasm', '.data': 'application/octet-stream',
 };
 
-export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYER_ORIGIN) {
-  const rooms = createRooms();
+export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYER_ORIGIN,
+  apartmentUrl = process.env.APARTMENT_MODEL_URL) {
+  const rooms = createRooms(Date.now, publicModelUrl(apartmentUrl));
   const roomRoutes = new Map([
     ['/api/room/create', rooms.create],
     ['/api/room/join', rooms.join],
@@ -98,6 +99,16 @@ export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYE
       }
     }
   });
+}
+
+function publicModelUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
+  } catch {
+    // The room can still be joined while storage is being configured.
+  }
+  return '';
 }
 
 function json(res, status, body) {

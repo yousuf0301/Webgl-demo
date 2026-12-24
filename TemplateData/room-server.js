@@ -1,3 +1,3 @@
-// Set this to the HTTPS origin of the Node room server when hosting the build separately.
+// The GitHub Pages build sends multiplayer requests to this HTTPS origin.
 // An empty value uses the same origin as the Web build.
-window.WEB_MULTIPLAYER_SERVER = "";
+window.WEB_MULTIPLAYER_SERVER = "https://webgl-demo.onrender.com";

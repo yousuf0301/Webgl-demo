@@ -5,6 +5,8 @@ const roomTimeout = 30 * 60_000;
 const maxRooms = 200;
 const maxMembers = 32;
 const maxWriters = 256;
+const maxFurniture = 100;
+const furnitureTypes = new Set(['chair', 'table', 'plant']);
 const roomCode = /^[A-Z0-9-]{3,20}$/;
 const clientId = /^[a-f0-9]{32}$/;
 
@@ -26,7 +28,7 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
   function newRoom(code, time) {
     const room = {
       instance: randomUUID(), revision: 0, lastSeen: time,
-      members: new Map(), objects: new Map(), receipts: new Map(),
+      members: new Map(), objects: new Map(), furniture: new Map(), receipts: new Map(),
     };
     rooms.set(code, room);
     return room;
@@ -87,6 +89,7 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
       body: {
         instance: room.instance, revision: room.revision, players: room.members.size, apartmentUrl,
         changed, objects: changed ? [...room.objects.values()] : [], warning,
+        furnitureEnabled: true, furniture: changed ? [...room.furniture.values()] : [],
       },
     };
   }
@@ -109,7 +112,9 @@ function applyOperation(room, owner, operation) {
         room.revision++;
       }
     }
-  } else if (room.objects.size > 0) {
+  } else if (operation.kind === 'furnish' && room.furniture.size >= maxFurniture) {
+    warning = 'This room has reached its furniture limit.';
+  } else if (operation.kind === 'place' && room.objects.size > 0) {
     warning = 'This room already has a placed apartment.';
   } else {
     const id = owner + '-' + operation.sequence;
@@ -117,7 +122,12 @@ function applyOperation(room, owner, operation) {
     const q = operation.rotation;
     const length = Math.hypot(q.x, q.y, q.z, q.w);
     const rotation = { x: q.x / length, y: q.y / length, z: q.z / length, w: q.w / length };
-    room.objects.set(id, { id, owner, position: { x, y, z }, rotation });
+    const object = { id, owner, position: { x, y, z }, rotation };
+    if (operation.kind === 'furnish') {
+      room.furniture.set(id, { ...object, item: operation.item });
+    } else {
+      room.objects.set(id, object);
+    }
     room.revision++;
   }
   room.receipts.set(owner, { sequence: operation.sequence, warning });
@@ -127,11 +137,13 @@ function applyOperation(room, owner, operation) {
 function validOperation(operation) {
   if (!Number.isSafeInteger(operation.sequence) || operation.sequence < 1) return false;
   if (operation.kind === 'clear') return true;
-  if (operation.kind !== 'place') return false;
+  if (operation.kind !== 'place' && operation.kind !== 'furnish') return false;
+  if (operation.kind === 'furnish' && !furnitureTypes.has(operation.item)) return false;
   const { position, rotation } = operation;
   if (!finiteAxes(position, ['x', 'y', 'z'], 200) || !finiteAxes(rotation, ['x', 'y', 'z', 'w'], 1.01)) {
     return false;
   }
+  if (operation.kind === 'furnish' && Math.abs(position.y) > 0.15) return false;
   return Math.hypot(rotation.x, rotation.y, rotation.z, rotation.w) > 0.5;
 }
 

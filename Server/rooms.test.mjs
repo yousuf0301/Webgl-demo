@@ -67,6 +67,29 @@ test('placement retries and delayed operations remain idempotent across a clear'
   assert.equal(sync(clear(2)).objects.length, 1);
 });
 
+test('furniture is shared in apartment coordinates and survives late joins without duplication', () => {
+  const { sync } = createRooms();
+  const room = 'FURNISHED';
+  const furnish = (item, position) => ({ kind: 'furnish', item, sequence: 1, position, rotation });
+  const chairPosition = { x: 1.25, y: 0.01, z: -3.2 };
+  const tablePosition = { x: 4.2, y: 0, z: 1.1 };
+  const chair = furnish('chair', chairPosition);
+  const table = furnish('table', tablePosition);
+  assert.equal(sync({ room, client: alice, operation: chair }).body.furnitureEnabled, true);
+  assert.equal(sync({ room, client: alice, operation: chair }).body.furniture.length, 1);
+  assert.equal(sync({ room, client: bob, operation: table }).body.furniture.length, 2);
+  const late = sync({ room, client: carol }).body;
+  assert.deepEqual(late.furniture.map(({ item, position }) => [item, position]),
+    [['chair', chairPosition], ['table', tablePosition]]);
+  assert.deepEqual(late.objects, []);
+  const heartbeat = sync({ room, client: carol, revision: late.revision, instance: late.instance }).body;
+  assert.equal(heartbeat.changed, false);
+  assert.deepEqual(heartbeat.furniture, []);
+  assert.equal(sync({ room, client: carol, operation: furnish('plant', { ...position, y: 1 }) }).status, 400);
+  assert.equal(sync({ room, client: carol, operation: furnish('sofa', position) }).status, 400);
+  assert.deepEqual(sync({ room: 'OTHER', client: carol }).body.furniture, []);
+});
+
 test('room presence expires before objects, and an expired room resets stale snapshots', () => {
   let time = 0;
   const { sync: rooms } = createRooms(() => time);
@@ -142,11 +165,16 @@ test('the published Web origin can preflight and create a room on another host',
 
 test('the room API shares its HTTPS apartment URL with every client', async t => {
   const modelUrl = 'https://storage.example.test/storage/v1/object/public/models/appartement.glb';
-  const server = createApp(tmpdir(), '', modelUrl).listen(0, '127.0.0.1');
+  const origin = 'https://example.github.io';
+  const server = createApp(tmpdir(), origin, modelUrl).listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
-  const url = 'http://127.0.0.1:' + server.address().port + '/api/room/sync';
-  const responses = await Promise.all([alice, bob].map(client => fetch(url, {
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/room/';
+  const preload = await fetch(base + 'apartment', { headers: { Origin: origin } });
+  assert.equal(preload.status, 200);
+  assert.equal(preload.headers.get('Access-Control-Allow-Origin'), origin);
+  assert.deepEqual(await preload.json(), { apartmentUrl: modelUrl });
+  const responses = await Promise.all([alice, bob].map(client => fetch(base + 'sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ room: 'ROOM', client }),

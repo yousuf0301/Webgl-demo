@@ -13,7 +13,8 @@ const types = {
 
 export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYER_ORIGIN,
   apartmentUrl = process.env.APARTMENT_MODEL_URL) {
-  const rooms = createRooms(Date.now, publicModelUrl(apartmentUrl));
+  const modelUrl = publicModelUrl(apartmentUrl);
+  const rooms = createRooms(Date.now, modelUrl);
   const roomRoutes = new Map([
     ['/api/room/create', rooms.create],
     ['/api/room/join', rooms.join],
@@ -25,7 +26,8 @@ export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYE
     try {
       const url = new URL(req.url, 'http://localhost');
       const roomAction = roomRoutes.get(url.pathname);
-      if (webOrigin && (roomAction || url.pathname === '/api/room/health')) {
+      const apartmentMetadata = url.pathname === '/api/room/apartment';
+      if (webOrigin && (roomAction || apartmentMetadata || url.pathname === '/api/room/health')) {
         res.setHeader('Vary', 'Origin');
         if (req.headers.origin === webOrigin) {
           res.setHeader('Access-Control-Allow-Origin', webOrigin);
@@ -36,6 +38,9 @@ export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYE
             return res.end();
           }
         }
+      }
+      if (apartmentMetadata && req.method === 'GET') {
+        return json(res, 200, { apartmentUrl: modelUrl });
       }
       if (url.pathname === '/api/room/health' && req.method === 'GET') {
         res.setHeader('X-Room-Service', 'web-multiplayer-room-server');

@@ -84,61 +84,17 @@
         };
 
         // Hide the landing overlay whenever a native WebXR immersive-ar session is active and restore it on exit.
-        // If native WebXR fails to open or lacks hit-test support on an older/non-ARCore Android device,
-        // automatically fall back to the free browser SLAM engine (8th Wall) without requiring an app/ARCore install.
+        // Fall back to browser SLAM if native WebXR cannot open an AR session.
         if (navigator.xr && navigator.xr.requestSession) {
           var origRequestSession = navigator.xr.requestSession.bind(navigator.xr);
           navigator.xr.requestSession = function (mode, options) {
             return origRequestSession(mode, options).then(function (session) {
               var landing = document.getElementById('webar-landing');
-              if (mode === 'immersive-ar') {
-                var fallingBackToSlam = false;
-                var triggerFallback = function (reasonErr) {
-                  if (fallingBackToSlam) return;
-                  fallingBackToSlam = true;
-                  var launchFallback = function () {
-                    setTimeout(function () {
-                      if (typeof window.__webarTrySlamFallback === 'function') {
-                        window.__webarTrySlamFallback(reasonErr);
-                      }
-                    }, 0);
-                  };
-                  try {
-                    var endPromise = session.end();
-                    if (endPromise && typeof endPromise.then === 'function') {
-                      endPromise.then(launchFallback, launchFallback);
-                    } else {
-                      launchFallback();
-                    }
-                  } catch (e) {
-                    launchFallback();
-                  }
-                };
-
-                // Older Android Chrome builds (e.g. Chrome 79-80) may open immersive-ar without WebXR hit-test.
-                if (typeof session.requestHitTestSource !== 'function') {
-                  triggerFallback(new Error('WebXR hit-test is not supported on this browser.'));
-                  return session;
-                }
-
-                var origReqHit = session.requestHitTestSource.bind(session);
-                session.requestHitTestSource = function (hitOptions) {
-                  return origReqHit(hitOptions).catch(function (hitErr) {
-                    if (typeof window.__webarCanUseSlamFallback === 'function' && window.__webarCanUseSlamFallback()) {
-                      triggerFallback(hitErr);
-                    }
-                    throw hitErr;
-                  });
-                };
-
-                if (landing) {
-                  landing.classList.add('is-hidden');
-                  session.addEventListener('end', function () {
-                    if (!fallingBackToSlam) {
-                      landing.classList.remove('is-hidden');
-                    }
-                  });
-                }
+              if (mode === 'immersive-ar' && landing) {
+                landing.classList.add('is-hidden');
+                session.addEventListener('end', function () {
+                  landing.classList.remove('is-hidden');
+                });
               }
               return session;
             }).catch(function (err) {
@@ -215,6 +171,7 @@
       var slamRunning = false;
       var sceneReady = false;
       var selectedRoom = "";
+      var interiorState = 0;
       
 
 
@@ -227,7 +184,6 @@
         return nativeWebXRARSupported !== true && isMobileCameraBrowser();
       }
 
-      window.__webarCanUseSlamFallback = isMobileCameraBrowser;
       window.__webarTrySlamFallback = function (err) {
         if (isMobileCameraBrowser() && unityInstance) {
           nativeWebXRARSupported = false;
@@ -256,6 +212,12 @@
         if (!unityInstance) return;
         startARButton.disabled = true;
         if (!sceneReady || !selectedRoom) return;
+        if (interiorState !== 1) {
+          startARButton.disabled = interiorState !== 2;
+          startARButton.textContent = interiorState === 2 ? "Retry Model" :
+            interiorState === 3 ? START_BTN_LABEL : "Preparing apartment…";
+          return;
+        }
         if (nativeWebXRARSupported === true) {
           startARButton.disabled = false;
           startARButton.textContent = START_BTN_LABEL;
@@ -336,6 +298,7 @@
 
       function stopExternalSlamAR() {
         slamRunning = false;
+        window.webMultiplayerExternalPoseReady = false;
         try {
           if (window.XR8) {
             window.XR8.stop();
@@ -351,6 +314,7 @@
         }
 
         document.body.classList.remove("webar-external-ar");
+        document.body.classList.remove("webar-interior-visible");
         landingScreen.classList.remove("is-hidden");
         startARButton.disabled = false;
         startARButton.textContent = START_BTN_LABEL;
@@ -358,6 +322,7 @@
 
       function startExternalSlamAR() {
         if (slamRunning) return;
+        window.webMultiplayerExternalPoseReady = false;
         hideNotice();
         startARButton.disabled = true;
         startARButton.textContent = "Starting AR...";
@@ -418,11 +383,9 @@
             onUpdate: function (args) {
               if (!slamRunning || !args || !args.processCpuResult) return;
               var reality = args.processCpuResult.reality;
-              if (!reality) return;
+              if (!reality || !reality.position || !reality.rotation) return;
 
-              // Floor hit-testing is computed directly against the y = 0 SLAM ground plane inside Unity's
-              // ExternalARTrackingBridge on the exact same camera pose (zero WASM hitTest overhead and zero
-              // depth/size jumping from sparse FEATURE_POINT fallbacks).
+              // Forward the tracked camera pose. The interior does not use surface hit-tests.
               ext.writeFrame(
                 reality.intrinsics,
                 reality.position,
@@ -432,6 +395,7 @@
                 null,
                 true
               );
+              window.webMultiplayerExternalPoseReady = true;
             },
             onException: function (error) {
               stopExternalSlamAR();
@@ -493,6 +457,30 @@
 
       var roomPattern = /^[A-Z0-9-]{3,20}$/;
       var roomUrl = new URL(window.location.href);
+      var apartmentPreload = { pending: true, url: "", bytes: null };
+      window.webMultiplayerApartmentPreload = apartmentPreload;
+
+      async function preloadApartment() {
+        var controller = new AbortController();
+        var timeout = setTimeout(function () { controller.abort(); }, 60000);
+        try {
+          var server = new URL(window.WEB_MULTIPLAYER_SERVER || roomUrl.origin);
+          var metadata = await fetch(new URL("/api/room/apartment", server), { signal: controller.signal });
+          if (!metadata.ok) return;
+          var result = await metadata.json();
+          if (!result.apartmentUrl) return;
+          apartmentPreload.url = result.apartmentUrl;
+          var response = await fetch(result.apartmentUrl, { signal: controller.signal });
+          if (response.ok) apartmentPreload.bytes = new Uint8Array(await response.arrayBuffer());
+        } catch (error) {
+          // Unity can retry the download once it has joined the room.
+        } finally {
+          clearTimeout(timeout);
+          apartmentPreload.pending = false;
+        }
+      }
+
+      preloadApartment();
       var invitedRoom = (roomUrl.searchParams.get("room") || "").toUpperCase();
       if (roomPattern.test(invitedRoom)) roomInput.value = invitedRoom;
 
@@ -500,6 +488,15 @@
         sceneReady = true;
         changeRoomButton.disabled = false;
         if (selectedRoom) roomStatus.textContent = "";
+        updateARButtonState();
+      };
+
+      window.webMultiplayerInteriorState = function (state) {
+        interiorState = state;
+        if (selectedRoom) {
+          roomStatus.textContent = state === 2 ? "Could not load the apartment." :
+            state === 3 ? "The cloud apartment URL is not configured." : "";
+        }
         updateARButtonState();
       };
 
@@ -535,6 +532,7 @@
             return;
           }
           selectedRoom = result.room;
+          interiorState = 0;
           roomInput.value = selectedRoom;
           currentRoomCode.textContent = selectedRoom;
           roomUrl.searchParams.set("room", selectedRoom);
@@ -578,6 +576,7 @@
       changeRoomButton.addEventListener("click", function () {
         unityInstance.SendMessage("AR_HUD_Canvas", "LeaveRoom");
         selectedRoom = "";
+        interiorState = 0;
         roomUrl.searchParams.delete("room");
         window.history.replaceState(null, "", roomUrl);
         selectedRoomPanel.hidden = true;
@@ -598,6 +597,10 @@
       });
       startARButton.addEventListener("click", function () {
         if (!sceneReady || !selectedRoom || startARButton.disabled) return;
+        if (interiorState === 2) {
+          unityInstance.SendMessage("AR_HUD_Canvas", "RetryApartment");
+          return;
+        }
         roomStatus.textContent = "";
         if (nativeWebXRARSupported === true && unityInstance.Module && unityInstance.Module.WebXR) {
           unityInstance.Module.WebXR.toggleAR();

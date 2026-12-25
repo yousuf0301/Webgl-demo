@@ -79,6 +79,10 @@ body.webar-external-ar #webar-camerafeed {
   display: block;
 }
 
+body.webar-interior-visible #webar-camerafeed {
+  visibility: hidden;
+}
+
 /* Shared fullscreen overlay used for Loading and Start AR screens */
 .webar-screen {
   position: fixed;

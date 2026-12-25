@@ -6985,10 +6985,38 @@ async function createWasm() {
       }
     }
 
+  function _WebMultiplayerApartmentPreloadSize(url) {
+      var preload = window.webMultiplayerApartmentPreload;
+      if (!preload || (preload.url && preload.url !== UTF8ToString(url))) return 0;
+      if (preload.pending) return -1;
+      return preload.bytes ? preload.bytes.length : 0;
+    }
+
+  function _WebMultiplayerExternalPoseReady() {
+      return window.webMultiplayerExternalPoseReady ? 1 : 0;
+    }
+
+  function _WebMultiplayerInteriorState(state) {
+      if (typeof window.webMultiplayerInteriorState === "function") window.webMultiplayerInteriorState(state);
+    }
+
   function _WebMultiplayerSceneReady() {
       if (typeof window.webMultiplayerSceneReady === "function") {
         window.webMultiplayerSceneReady();
       }
+    }
+
+  function _WebMultiplayerShowInterior(visible) {
+      document.body.classList.toggle("webar-interior-visible", !!visible);
+      if (visible && typeof GLctx !== "undefined" && GLctx) GLctx.dontClearAlphaOnly = false;
+    }
+
+  function _WebMultiplayerTakeApartmentPreload(destination, length) {
+      var preload = window.webMultiplayerApartmentPreload;
+      if (!preload || !preload.bytes || preload.bytes.length !== length) return 0;
+      HEAPU8.set(preload.bytes, destination);
+      preload.bytes = null;
+      return 1;
     }
 
   function _WebXRGetViewsDataArray() {
@@ -18948,7 +18976,17 @@ var wasmImports = {
   /** @export */
   WebARBridge_SetTransparentClear: _WebARBridge_SetTransparentClear,
   /** @export */
+  WebMultiplayerApartmentPreloadSize: _WebMultiplayerApartmentPreloadSize,
+  /** @export */
+  WebMultiplayerExternalPoseReady: _WebMultiplayerExternalPoseReady,
+  /** @export */
+  WebMultiplayerInteriorState: _WebMultiplayerInteriorState,
+  /** @export */
   WebMultiplayerSceneReady: _WebMultiplayerSceneReady,
+  /** @export */
+  WebMultiplayerShowInterior: _WebMultiplayerShowInterior,
+  /** @export */
+  WebMultiplayerTakeApartmentPreload: _WebMultiplayerTakeApartmentPreload,
   /** @export */
   WebXRGetViewsDataArray: _WebXRGetViewsDataArray,
   /** @export */

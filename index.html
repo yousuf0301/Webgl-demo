@@ -40,6 +40,9 @@
         <h1 class="webar-title">Web Multiplayer</h1>
         <div id="webar-room-menu">
           <p class="webar-subtitle">Create a room or join with a code.</p>
+          <label class="webar-room-label" for="webar-player-name">Your name (optional)</label>
+          <input id="webar-player-name" class="webar-room-input webar-name-input" type="text" maxlength="24"
+            autocomplete="nickname" autocapitalize="words">
           <button id="webar-create-room" class="webar-start-btn" type="button">Create Room</button>
           <form id="webar-room-form" class="webar-room-form">
             <label class="webar-room-label" for="webar-room-code">Room code</label>
@@ -156,6 +159,7 @@
       var startARButton = document.getElementById("enterar");
       var roomMenu = document.getElementById("webar-room-menu");
       var roomForm = document.getElementById("webar-room-form");
+      var playerNameInput = document.getElementById("webar-player-name");
       var roomInput = document.getElementById("webar-room-code");
       var createRoomButton = document.getElementById("webar-create-room");
       var joinRoomButton = document.getElementById("webar-join-room");
@@ -502,8 +506,10 @@
 
       async function selectRoom(action, code) {
         if (!unityInstance || createRoomButton.disabled) return;
+        var playerName = playerNameInput.value.trim();
         createRoomButton.disabled = true;
         joinRoomButton.disabled = true;
+        playerNameInput.disabled = true;
         roomStatus.textContent = action === "create" ? "Creating room…" : "Joining room…";
         var controller = new AbortController();
         var timeout = setTimeout(function () { controller.abort(); }, 8000);
@@ -541,7 +547,7 @@
           selectedRoomPanel.hidden = false;
           changeRoomButton.disabled = !sceneReady;
           roomStatus.textContent = sceneReady ? "" : "Opening AR scene…";
-          var selection = JSON.stringify({ room: selectedRoom, server: server.origin });
+          var selection = JSON.stringify({ room: selectedRoom, server: server.origin, playerName: playerName });
           if (sceneReady) {
             unityInstance.SendMessage("AR_HUD_Canvas", "JoinWebRoom", selection);
           } else {
@@ -554,6 +560,7 @@
           clearTimeout(timeout);
           createRoomButton.disabled = false;
           joinRoomButton.disabled = false;
+          playerNameInput.disabled = false;
         }
       }
 

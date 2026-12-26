@@ -231,9 +231,17 @@ body.webar-interior-visible #webar-camerafeed {
   background: var(--webar-bg);
   color: var(--webar-text);
   font: inherit;
-  text-transform: uppercase;
   user-select: text;
   -webkit-user-select: text;
+}
+
+.webar-name-input {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+#webar-room-code {
+  text-transform: uppercase;
 }
 
 .webar-secondary-btn {

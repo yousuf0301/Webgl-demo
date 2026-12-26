@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 
 const memberTimeout = 45_000;
+const positionTimeout = 6_000;
 const roomTimeout = 30 * 60_000;
 const maxRooms = 200;
 const maxMembers = 32;
@@ -79,15 +80,32 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
     if (!room.members.has(request.client) && room.members.size >= maxMembers) {
       return { status: 409, body: { error: 'This room is full.' } };
     }
-    room.members.set(request.client, { lastSeen: time });
+    const name = typeof request.playerName === 'string'
+      ? Array.from(request.playerName.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, '').trim()).slice(0, 24).join('')
+      : '';
+    let position = null;
+    if (request.inApartment === true && finiteAxes(request.playerPosition, ['x', 'y', 'z'], 200)) {
+      const { x, y, z } = request.playerPosition;
+      position = { x, y, z };
+    }
+    room.members.set(request.client, {
+      name: name || `Guest ${request.client.slice(0, 4).toUpperCase()}`,
+      position, lastSeen: time,
+    });
     room.lastSeen = time;
 
     const warning = operation == null ? '' : applyOperation(room, request.client, operation);
     const changed = request.instance !== room.instance || request.revision !== room.revision;
+    const participants = [];
+    for (const [id, member] of room.members) {
+      if (id === request.client) continue;
+      const position = time - member.lastSeen < positionTimeout ? member.position : null;
+      participants.push({ id, name: member.name, inApartment: position !== null, position });
+    }
     return {
       status: 200,
       body: {
-        instance: room.instance, revision: room.revision, players: room.members.size, apartmentUrl,
+        instance: room.instance, revision: room.revision, players: room.members.size, participants, apartmentUrl,
         changed, objects: changed ? [...room.objects.values()] : [], warning,
         furnitureEnabled: true, furniture: changed ? [...room.furniture.values()] : [],
       },

@@ -10,6 +10,7 @@ const maxFurniture = 100;
 const furnitureTypes = new Set(['chair', 'table', 'plant']);
 const roomCode = /^[A-Z0-9-]{3,20}$/;
 const clientId = /^[a-f0-9]{32}$/;
+const furnitureId = /^[a-f0-9]{32}-[1-9][0-9]{0,15}$/;
 
 export function createRooms(now = Date.now, apartmentUrl = '') {
   const rooms = new Map();
@@ -69,10 +70,10 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
 
     const time = now();
     prune(time);
-    const clearingFurniture = operation?.kind === 'clearFurniture';
+    const removingFurniture = operation?.kind === 'removeFurniture';
     let room = rooms.get(request.room);
     if (!room) {
-      if (request.existingOnly === true || clearingFurniture) {
+      if (request.existingOnly === true || removingFurniture) {
         return { status: 404, body: { error: 'This room has ended. Return to the menu to join or create a room.' } };
       }
       if (rooms.size >= maxRooms) return { status: 503, body: { error: 'Room capacity reached.' } };
@@ -97,8 +98,8 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
 
     let warning = '';
     if (operation != null) {
-      warning = clearingFurniture && operation.instance !== room.instance
-        ? 'The room changed before the furniture could be cleared.'
+      warning = removingFurniture && operation.instance !== room.instance
+        ? 'The room changed before the item could be removed.'
         : applyOperation(room, request.client, operation);
     }
     const changed = request.instance !== room.instance || request.revision !== room.revision;
@@ -113,7 +114,7 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
       body: {
         instance: room.instance, revision: room.revision, players: room.members.size, participants, apartmentUrl,
         changed, objects: changed ? [...room.objects.values()] : [], warning,
-        furnitureEnabled: true, clearFurnitureEnabled: true, furniture: changed ? [...room.furniture.values()] : [],
+        furnitureEnabled: true, removeFurnitureEnabled: true, furniture: changed ? [...room.furniture.values()] : [],
       },
     };
   }
@@ -136,11 +137,8 @@ function applyOperation(room, owner, operation) {
         room.revision++;
       }
     }
-  } else if (operation.kind === 'clearFurniture') {
-    if (room.furniture.size > 0) {
-      room.furniture.clear();
-      room.revision++;
-    }
+  } else if (operation.kind === 'removeFurniture') {
+    if (room.furniture.delete(operation.id)) room.revision++;
   } else if (operation.kind === 'furnish' && room.furniture.size >= maxFurniture) {
     warning = 'This room has reached its furniture limit.';
   } else if (operation.kind === 'place' && room.objects.size > 0) {
@@ -166,7 +164,10 @@ function applyOperation(room, owner, operation) {
 function validOperation(operation) {
   if (!Number.isSafeInteger(operation.sequence) || operation.sequence < 1) return false;
   if (operation.kind === 'clear') return true;
-  if (operation.kind === 'clearFurniture') return typeof operation.instance === 'string' && operation.instance.length > 0;
+  if (operation.kind === 'removeFurniture') {
+    return typeof operation.instance === 'string' && operation.instance.length > 0 &&
+      typeof operation.id === 'string' && furnitureId.test(operation.id);
+  }
   if (operation.kind !== 'place' && operation.kind !== 'furnish') return false;
   if (operation.kind === 'furnish' && !furnitureTypes.has(operation.item)) return false;
   const { position, rotation } = operation;

@@ -222,10 +222,6 @@ body.webar-interior-visible #webar-camerafeed {
   flex: 1;
 }
 
-.webar-voice-status:empty {
-  display: none;
-}
-
 .webar-room-input {
   flex: 1;
   min-width: 0;

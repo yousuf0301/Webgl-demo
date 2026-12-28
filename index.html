@@ -62,12 +62,6 @@
             <button id="webar-copy-room" class="webar-secondary-btn" type="button">Copy Invite</button>
             <button id="webar-change-room" class="webar-secondary-btn" type="button">Change Room</button>
           </div>
-          <div class="webar-room-actions">
-            <button id="webar-voice" class="webar-secondary-btn" type="button">Join Voice</button>
-            <button id="webar-leave-voice" class="webar-secondary-btn" type="button" hidden>Leave Voice</button>
-            <button id="webar-play-voice" class="webar-secondary-btn" type="button" hidden>Play Audio</button>
-          </div>
-          <p id="webar-voice-status" class="webar-room-status webar-voice-status" role="status"></p>
         </div>
         <p id="webar-room-status" class="webar-room-status" role="status" aria-live="polite"></p>
         <p id="webar-unsupported" class="webar-notice">WebAR is not supported on this browser. Please open this page over HTTPS on a mobile browser (Android or iOS 16.4+).</p>
@@ -174,10 +168,6 @@
       var currentRoomCode = document.getElementById("webar-current-code");
       var copyRoomButton = document.getElementById("webar-copy-room");
       var changeRoomButton = document.getElementById("webar-change-room");
-      var voiceButton = document.getElementById("webar-voice");
-      var leaveVoiceButton = document.getElementById("webar-leave-voice");
-      var playVoiceButton = document.getElementById("webar-play-voice");
-      var voiceStatus = document.getElementById("webar-voice-status");
       var roomStatus = document.getElementById("webar-room-status");
       var unsupportedNotice = document.getElementById("webar-unsupported");
       var unityInstance = null;
@@ -190,19 +180,33 @@
       var usingUnityLobby = false;
       var lastPlayerName = "";
       var interiorState = 0;
-      var voice = typeof RoomVoiceChat !== "function" ? null : new RoomVoiceChat(function (change) {
-        voiceButton.disabled = change.busy;
-        voiceButton.textContent = change.busy ? "Joining Voice…" :
-          change.state === 1 ? "Mute Mic" : change.state === 2 ? "Unmute Mic" : "Join Voice";
-        leaveVoiceButton.hidden = !change.active;
-        playVoiceButton.hidden = !change.playbackBlocked;
-        if (voiceStatus.textContent !== change.status) voiceStatus.textContent = change.status;
-      });
-      if (!voice) {
-        voiceButton.disabled = true;
-        voiceStatus.textContent = "Voice chat is unavailable.";
+      var sceneVoiceReady = false;
+      var sentVoiceState = "";
+      var voiceAvailable = typeof RoomVoiceChat === "function";
+      var voiceState = { available: voiceAvailable, status: voiceAvailable ? "" : "Voice chat is unavailable." };
+      var voice = voiceAvailable ? new RoomVoiceChat(function (change) {
+        voiceState = { available: true, ...change };
+        publishVoiceState();
+      }) : null;
+
+      function publishVoiceState() {
+        // Send after the current Unity callback returns and skip unchanged polling updates.
+        queueMicrotask(function () {
+          if (!sceneVoiceReady || !unityInstance) return;
+          var json = JSON.stringify(voiceState);
+          if (json === sentVoiceState) return;
+          sentVoiceState = json;
+          unityInstance.SendMessage("AR_HUD_Canvas", "SetWebVoiceState", json);
+        });
       }
-      window.webMultiplayerVoice = voice;
+
+      window.webMultiplayerUseVoiceMic = function () {
+        if (!sceneVoiceReady || !selectedRoom || !voice || voiceState.busy) return;
+        if (voice.micState) voice.toggleMic();
+        else voice.join(selectedServer, selectedRoom);
+      };
+      window.webMultiplayerResumeVoiceAudio = function () { voice?.resumeAudio(); };
+      window.webMultiplayerLeaveVoice = function () { voice?.leave(); };
       
 
 
@@ -535,6 +539,7 @@
       window.webMultiplayerLobbyReady = function () {
         usingUnityLobby = true;
         sceneReady = false;
+        sceneVoiceReady = false;
         landingScreen.classList.add("is-hidden");
         setTimeout(sendUnityLobbyDefaults, 0);
       };
@@ -545,8 +550,11 @@
         return true;
       };
 
-      window.webMultiplayerSceneReady = function () {
+      window.webMultiplayerSceneReady = function (supportsSceneVoice) {
         sceneReady = true;
+        sceneVoiceReady = !!supportsSceneVoice;
+        sentVoiceState = "";
+        publishVoiceState();
         changeRoomButton.disabled = false;
         if (selectedRoom) roomStatus.textContent = "";
         updateARButtonState();
@@ -657,6 +665,7 @@
         updateARButtonState();
         if (usingUnityLobby) {
           sceneReady = false;
+          sceneVoiceReady = false;
           landingScreen.classList.add("is-hidden");
           unityInstance.SendMessage("AR_HUD_Canvas", "ReturnToOpeningScene");
         } else {
@@ -664,12 +673,6 @@
           roomInput.focus();
         }
       });
-      voiceButton.addEventListener("click", function () {
-        if (voice?.micState) voice.toggleMic();
-        else if (selectedRoom) voice?.join(selectedServer, selectedRoom);
-      });
-      leaveVoiceButton.addEventListener("click", function () { voice?.leave(); });
-      playVoiceButton.addEventListener("click", function () { voice?.resumeAudio(); });
       window.addEventListener("pagehide", function () { voice?.leave(); });
       copyRoomButton.addEventListener("click", async function () {
         try {

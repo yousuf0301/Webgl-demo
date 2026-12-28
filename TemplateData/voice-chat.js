@@ -42,7 +42,7 @@ class RoomVoiceChat {
       session.track = stream.getAudioTracks()[0];
       if (!session.track) throw new Error("Microphone unavailable.");
       session.track.onended = () => {
-        if (this.session === session) this.leave("Microphone disconnected. Join voice again.");
+        if (this.session === session) this.leave("Microphone disconnected. Tap Enable Mic to try again.");
       };
       session.registered = true;
       this.update();
@@ -55,7 +55,7 @@ class RoomVoiceChat {
       this.poll(session);
     } catch (error) {
       if (this.session === session) {
-        const message = error.name === "NotAllowedError" ? "Allow microphone access to join voice." :
+        const message = error.name === "NotAllowedError" ? "Allow microphone access, then tap Enable Mic to try again." :
           error.name === "NotFoundError" ? "No microphone was found." :
           error.status ? error.message : "Could not start voice chat. Try again.";
         this.leave(message);
@@ -245,7 +245,7 @@ class RoomVoiceChat {
     const state = this.micState;
     let status = this.notice;
     let playbackBlocked = false;
-    if (session && !session.ready) status = session.registered ? "Joining voice…" : "Allow microphone access…";
+    if (session && !session.ready) status = session.registered ? "Connecting voice…" : "Allow microphone access…";
     if (session?.ready) {
       const peers = [...session.peers.values()];
       playbackBlocked = peers.some(peer => peer.playbackBlocked);
@@ -254,7 +254,7 @@ class RoomVoiceChat {
       else if (session.reconnecting) status = "Reconnecting voice…";
       else if (connected) status = `${connected + 1} in voice chat`;
       else if (peers.some(peer => peer.failed || peer.connection.connectionState === "failed")) {
-        status = "Voice could not connect. Leave voice and try again.";
+        status = "Voice could not connect. Tap Leave Voice, then Enable Mic.";
       } else {
         status = peers.length ? "Connecting voice…" : "Waiting for another player to join voice.";
       }

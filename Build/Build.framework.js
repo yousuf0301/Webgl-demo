@@ -7043,6 +7043,10 @@ async function createWasm() {
       if (typeof window.webMultiplayerInteriorState === "function") window.webMultiplayerInteriorState(state);
     }
 
+  function _WebMultiplayerLeaveVoice() {
+      if (typeof window.webMultiplayerLeaveVoice === "function") window.webMultiplayerLeaveVoice();
+    }
+
   function _WebMultiplayerLobbyReady() {
       if (typeof window.webMultiplayerLobbyReady !== "function") return 0;
       window.webMultiplayerLobbyReady();
@@ -7064,9 +7068,13 @@ async function createWasm() {
       return 1;
     }
 
+  function _WebMultiplayerResumeVoiceAudio() {
+      if (typeof window.webMultiplayerResumeVoiceAudio === "function") window.webMultiplayerResumeVoiceAudio();
+    }
+
   function _WebMultiplayerSceneReady() {
       if (typeof window.webMultiplayerSceneReady === "function") {
-        window.webMultiplayerSceneReady();
+        window.webMultiplayerSceneReady(true);
       }
     }
 
@@ -7083,12 +7091,8 @@ async function createWasm() {
       return 1;
     }
 
-  function _WebMultiplayerToggleVoiceMic() {
-      if (window.webMultiplayerVoice) window.webMultiplayerVoice.toggleMic();
-    }
-
-  function _WebMultiplayerVoiceMicState() {
-      return window.webMultiplayerVoice ? window.webMultiplayerVoice.micState : 0;
+  function _WebMultiplayerUseVoiceMic() {
+      if (typeof window.webMultiplayerUseVoiceMic === "function") window.webMultiplayerUseVoiceMic();
     }
 
   function _WebXRGetViewsDataArray() {
@@ -19062,11 +19066,15 @@ var wasmImports = {
   /** @export */
   WebMultiplayerInteriorState: _WebMultiplayerInteriorState,
   /** @export */
+  WebMultiplayerLeaveVoice: _WebMultiplayerLeaveVoice,
+  /** @export */
   WebMultiplayerLobbyReady: _WebMultiplayerLobbyReady,
   /** @export */
   WebMultiplayerLobbySelect: _WebMultiplayerLobbySelect,
   /** @export */
   WebMultiplayerReadExternalPosition: _WebMultiplayerReadExternalPosition,
+  /** @export */
+  WebMultiplayerResumeVoiceAudio: _WebMultiplayerResumeVoiceAudio,
   /** @export */
   WebMultiplayerSceneReady: _WebMultiplayerSceneReady,
   /** @export */
@@ -19074,9 +19082,7 @@ var wasmImports = {
   /** @export */
   WebMultiplayerTakeApartmentPreload: _WebMultiplayerTakeApartmentPreload,
   /** @export */
-  WebMultiplayerToggleVoiceMic: _WebMultiplayerToggleVoiceMic,
-  /** @export */
-  WebMultiplayerVoiceMicState: _WebMultiplayerVoiceMicState,
+  WebMultiplayerUseVoiceMic: _WebMultiplayerUseVoiceMic,
   /** @export */
   WebXRGetViewsDataArray: _WebXRGetViewsDataArray,
   /** @export */

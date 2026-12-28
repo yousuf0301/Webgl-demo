@@ -6985,6 +6985,49 @@ async function createWasm() {
       }
     }
 
+  function _WebARRemote_GetQueryParam(paramNamePtr) {
+      var paramName = paramNamePtr ? UTF8ToString(paramNamePtr) : "";
+      var value = "";
+      try {
+        if (paramName && typeof window !== "undefined" && window.location) {
+          var params = new URLSearchParams(window.location.search || "");
+          var found = params.get(paramName);
+          if (found !== null && typeof found !== "undefined") {
+            value = String(found);
+          }
+        }
+      } catch (e) {
+        value = "";
+      }
+  
+      var bufferSize = lengthBytesUTF8(value) + 1;
+      var buffer = _malloc(bufferSize);
+      stringToUTF8(value, buffer, bufferSize);
+      return buffer;
+    }
+
+  function _WebARRemote_NotifyModelError(errorPtr) {
+      var errorMsg = errorPtr ? UTF8ToString(errorPtr) : "Failed to load 3D model.";
+      if (typeof window.__webarOnModelError === "function") {
+        window.__webarOnModelError(errorMsg);
+      }
+    }
+
+  function _WebARRemote_NotifyModelProgress(progress, statusPtr) {
+      var statusText = statusPtr ? UTF8ToString(statusPtr) : "";
+      if (typeof window.__webarOnModelProgress === "function") {
+        window.__webarOnModelProgress(progress, statusText);
+      }
+    }
+
+  function _WebARRemote_NotifyModelReady(modelIdPtr) {
+      var modelId = modelIdPtr ? UTF8ToString(modelIdPtr) : "";
+      window.__webarModelReady = true;
+      if (typeof window.__webarOnModelReady === "function") {
+        window.__webarOnModelReady(modelId);
+      }
+    }
+
   function _WebMultiplayerApartmentPreloadSize(url) {
       var preload = window.webMultiplayerApartmentPreload;
       if (!preload || (preload.url && preload.url !== UTF8ToString(url))) return 0;
@@ -6998,6 +7041,17 @@ async function createWasm() {
 
   function _WebMultiplayerInteriorState(state) {
       if (typeof window.webMultiplayerInteriorState === "function") window.webMultiplayerInteriorState(state);
+    }
+
+  function _WebMultiplayerLobbyReady() {
+      if (typeof window.webMultiplayerLobbyReady !== "function") return 0;
+      window.webMultiplayerLobbyReady();
+      return 1;
+    }
+
+  function _WebMultiplayerLobbySelect(create, code, playerName) {
+      if (typeof window.webMultiplayerLobbySelect !== "function") return 0;
+      return window.webMultiplayerLobbySelect(!!create, UTF8ToString(code), UTF8ToString(playerName)) ? 1 : 0;
     }
 
   function _WebMultiplayerReadExternalPosition(destination) {
@@ -7027,6 +7081,14 @@ async function createWasm() {
       HEAPU8.set(preload.bytes, destination);
       preload.bytes = null;
       return 1;
+    }
+
+  function _WebMultiplayerToggleVoiceMic() {
+      if (window.webMultiplayerVoice) window.webMultiplayerVoice.toggleMic();
+    }
+
+  function _WebMultiplayerVoiceMicState() {
+      return window.webMultiplayerVoice ? window.webMultiplayerVoice.micState : 0;
     }
 
   function _WebXRGetViewsDataArray() {
@@ -18637,17 +18699,17 @@ var _SendMessage = Module['_SendMessage'] = makeInvalidEarlyAccess('_SendMessage
 var _SetFullscreen = Module['_SetFullscreen'] = makeInvalidEarlyAccess('_SetFullscreen');
 var _SendPasteEvent = Module['_SendPasteEvent'] = makeInvalidEarlyAccess('_SendPasteEvent');
 var _fflush = makeInvalidEarlyAccess('_fflush');
+var _malloc = makeInvalidEarlyAccess('_malloc');
+var _free = makeInvalidEarlyAccess('_free');
 var _htonl = makeInvalidEarlyAccess('_htonl');
 var _htons = makeInvalidEarlyAccess('_htons');
 var _ntohs = makeInvalidEarlyAccess('_ntohs');
 var _strerror = makeInvalidEarlyAccess('_strerror');
-var _malloc = makeInvalidEarlyAccess('_malloc');
-var _free = makeInvalidEarlyAccess('_free');
+var _emscripten_stack_get_end = makeInvalidEarlyAccess('_emscripten_stack_get_end');
+var _emscripten_stack_get_base = makeInvalidEarlyAccess('_emscripten_stack_get_base');
 var ___trap = makeInvalidEarlyAccess('___trap');
 var _emscripten_stack_init = makeInvalidEarlyAccess('_emscripten_stack_init');
 var _emscripten_stack_get_free = makeInvalidEarlyAccess('_emscripten_stack_get_free');
-var _emscripten_stack_get_base = makeInvalidEarlyAccess('_emscripten_stack_get_base');
-var _emscripten_stack_get_end = makeInvalidEarlyAccess('_emscripten_stack_get_end');
 var __emscripten_stack_restore = makeInvalidEarlyAccess('__emscripten_stack_restore');
 var __emscripten_stack_alloc = makeInvalidEarlyAccess('__emscripten_stack_alloc');
 var _emscripten_stack_get_current = makeInvalidEarlyAccess('_emscripten_stack_get_current');
@@ -18690,6 +18752,10 @@ function assignWasmExports(wasmExports) {
   _SendPasteEvent = Module['_SendPasteEvent'] = createExportWrapper('SendPasteEvent', 1);
   assert(typeof wasmExports['fflush'] != 'undefined', 'missing Wasm export: fflush');
   _fflush = createExportWrapper('fflush', 1);
+  assert(typeof wasmExports['malloc'] != 'undefined', 'missing Wasm export: malloc');
+  _malloc = createExportWrapper('malloc', 1);
+  assert(typeof wasmExports['free'] != 'undefined', 'missing Wasm export: free');
+  _free = createExportWrapper('free', 1);
   assert(typeof wasmExports['htonl'] != 'undefined', 'missing Wasm export: htonl');
   _htonl = createExportWrapper('htonl', 1);
   assert(typeof wasmExports['htons'] != 'undefined', 'missing Wasm export: htons');
@@ -18698,20 +18764,16 @@ function assignWasmExports(wasmExports) {
   _ntohs = createExportWrapper('ntohs', 1);
   assert(typeof wasmExports['strerror'] != 'undefined', 'missing Wasm export: strerror');
   _strerror = createExportWrapper('strerror', 1);
-  assert(typeof wasmExports['malloc'] != 'undefined', 'missing Wasm export: malloc');
-  _malloc = createExportWrapper('malloc', 1);
-  assert(typeof wasmExports['free'] != 'undefined', 'missing Wasm export: free');
-  _free = createExportWrapper('free', 1);
+  assert(typeof wasmExports['emscripten_stack_get_end'] != 'undefined', 'missing Wasm export: emscripten_stack_get_end');
+  _emscripten_stack_get_end = wasmExports['emscripten_stack_get_end'];
+  assert(typeof wasmExports['emscripten_stack_get_base'] != 'undefined', 'missing Wasm export: emscripten_stack_get_base');
+  _emscripten_stack_get_base = wasmExports['emscripten_stack_get_base'];
   assert(typeof wasmExports['__trap'] != 'undefined', 'missing Wasm export: __trap');
   ___trap = wasmExports['__trap'];
   assert(typeof wasmExports['emscripten_stack_init'] != 'undefined', 'missing Wasm export: emscripten_stack_init');
   _emscripten_stack_init = wasmExports['emscripten_stack_init'];
   assert(typeof wasmExports['emscripten_stack_get_free'] != 'undefined', 'missing Wasm export: emscripten_stack_get_free');
   _emscripten_stack_get_free = wasmExports['emscripten_stack_get_free'];
-  assert(typeof wasmExports['emscripten_stack_get_base'] != 'undefined', 'missing Wasm export: emscripten_stack_get_base');
-  _emscripten_stack_get_base = wasmExports['emscripten_stack_get_base'];
-  assert(typeof wasmExports['emscripten_stack_get_end'] != 'undefined', 'missing Wasm export: emscripten_stack_get_end');
-  _emscripten_stack_get_end = wasmExports['emscripten_stack_get_end'];
   assert(typeof wasmExports['_emscripten_stack_restore'] != 'undefined', 'missing Wasm export: _emscripten_stack_restore');
   __emscripten_stack_restore = wasmExports['_emscripten_stack_restore'];
   assert(typeof wasmExports['_emscripten_stack_alloc'] != 'undefined', 'missing Wasm export: _emscripten_stack_alloc');
@@ -18986,11 +19048,23 @@ var wasmImports = {
   /** @export */
   WebARBridge_SetTransparentClear: _WebARBridge_SetTransparentClear,
   /** @export */
+  WebARRemote_GetQueryParam: _WebARRemote_GetQueryParam,
+  /** @export */
+  WebARRemote_NotifyModelError: _WebARRemote_NotifyModelError,
+  /** @export */
+  WebARRemote_NotifyModelProgress: _WebARRemote_NotifyModelProgress,
+  /** @export */
+  WebARRemote_NotifyModelReady: _WebARRemote_NotifyModelReady,
+  /** @export */
   WebMultiplayerApartmentPreloadSize: _WebMultiplayerApartmentPreloadSize,
   /** @export */
   WebMultiplayerExternalPoseReady: _WebMultiplayerExternalPoseReady,
   /** @export */
   WebMultiplayerInteriorState: _WebMultiplayerInteriorState,
+  /** @export */
+  WebMultiplayerLobbyReady: _WebMultiplayerLobbyReady,
+  /** @export */
+  WebMultiplayerLobbySelect: _WebMultiplayerLobbySelect,
   /** @export */
   WebMultiplayerReadExternalPosition: _WebMultiplayerReadExternalPosition,
   /** @export */
@@ -18999,6 +19073,10 @@ var wasmImports = {
   WebMultiplayerShowInterior: _WebMultiplayerShowInterior,
   /** @export */
   WebMultiplayerTakeApartmentPreload: _WebMultiplayerTakeApartmentPreload,
+  /** @export */
+  WebMultiplayerToggleVoiceMic: _WebMultiplayerToggleVoiceMic,
+  /** @export */
+  WebMultiplayerVoiceMicState: _WebMultiplayerVoiceMicState,
   /** @export */
   WebXRGetViewsDataArray: _WebXRGetViewsDataArray,
   /** @export */

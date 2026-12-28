@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { syncVoice } from './voice.mjs';
 
 const memberTimeout = 45_000;
 const positionTimeout = 6_000;
@@ -30,7 +31,7 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
   function newRoom(code, time) {
     const room = {
       instance: randomUUID(), revision: 0, lastSeen: time,
-      members: new Map(), objects: new Map(), furniture: new Map(), receipts: new Map(),
+      members: new Map(), objects: new Map(), furniture: new Map(), receipts: new Map(), voicePeers: new Map(),
     };
     rooms.set(code, room);
     return room;
@@ -119,7 +120,20 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
     };
   }
 
-  return { create, join, sync };
+  function voice(request) {
+    if (typeof request?.room !== 'string' || !roomCode.test(request.room)) {
+      return { status: 400, body: { error: 'Enter a valid room code.' } };
+    }
+    const time = now();
+    prune(time);
+    const room = rooms.get(request.room);
+    if (!room) return { status: 404, body: { error: 'The room has ended.' } };
+    const result = syncVoice(room.voicePeers, request, time);
+    if (result.status === 200 && request.action !== 'leave') room.lastSeen = time;
+    return result;
+  }
+
+  return { create, join, sync, voice };
 }
 
 function applyOperation(room, owner, operation) {

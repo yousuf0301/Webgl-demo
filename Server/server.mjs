@@ -19,6 +19,7 @@ export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYE
     ['/api/room/create', rooms.create],
     ['/api/room/join', rooms.join],
     ['/api/room/sync', rooms.sync],
+    ['/api/room/voice', rooms.voice],
   ]);
   const root = resolve(buildDirectory);
 
@@ -56,9 +57,10 @@ export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYE
         }
         const chunks = [];
         let size = 0;
+        const maxSize = roomAction === rooms.voice ? 64 * 1024 : 4096;
         for await (const chunk of req) {
           size += chunk.length;
-          if (size > 4096) {
+          if (size > maxSize) {
             res.setHeader('Connection', 'close');
             return json(res, 413, { error: 'Request is too large.' });
           }

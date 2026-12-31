@@ -8,7 +8,15 @@ const maxRooms = 200;
 const maxMembers = 32;
 const maxWriters = 256;
 const maxFurniture = 100;
+const defaultTimeOfDay = 16.5;
 const furnitureTypes = new Set(['chair', 'table', 'plant']);
+const avatarColors = [
+  { name: 'Blue', hex: '#4978FA' }, { name: 'Red', hex: '#EF5D64' },
+  { name: 'Green', hex: '#38BC78' }, { name: 'Orange', hex: '#F59942' },
+  { name: 'Purple', hex: '#A478F5' }, { name: 'Pink', hex: '#F278B3' },
+  { name: 'Yellow', hex: '#F3CD50' }, { name: 'White', hex: '#EFEDF2' },
+];
+const avatarColorHexes = new Set(avatarColors.map(color => color.hex));
 const roomCode = /^[A-Z0-9-]{3,20}$/;
 const clientId = /^[a-f0-9]{32}$/;
 const furnitureId = /^[a-f0-9]{32}-[1-9][0-9]{0,15}$/;
@@ -30,7 +38,7 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
 
   function newRoom(code, time) {
     const room = {
-      instance: randomUUID(), revision: 0, lastSeen: time,
+      instance: randomUUID(), revision: 0, lastSeen: time, timeOfDay: defaultTimeOfDay,
       members: new Map(), objects: new Map(), furniture: new Map(), receipts: new Map(), voicePeers: new Map(),
     };
     rooms.set(code, room);
@@ -72,9 +80,10 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
     const time = now();
     prune(time);
     const removingFurniture = operation?.kind === 'removeFurniture';
+    const choosingAvatarColor = operation?.kind === 'setAvatarColor';
     let room = rooms.get(request.room);
     if (!room) {
-      if (request.existingOnly === true || removingFurniture) {
+      if (request.existingOnly === true || removingFurniture || choosingAvatarColor) {
         return { status: 404, body: { error: 'This room has ended. Return to the menu to join or create a room.' } };
       }
       if (rooms.size >= maxRooms) return { status: 503, body: { error: 'Room capacity reached.' } };
@@ -91,24 +100,32 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
       const { x, y, z } = request.playerPosition;
       position = { x, y, z };
     }
-    room.members.set(request.client, {
+    const member = {
       name: name || `Guest ${request.client.slice(0, 4).toUpperCase()}`,
       position, lastSeen: time,
-    });
+      avatarColor: room.members.get(request.client)?.avatarColor,
+    };
+    room.members.set(request.client, member);
     room.lastSeen = time;
 
     let warning = '';
     if (operation != null) {
-      warning = removingFurniture && operation.instance !== room.instance
-        ? 'The room changed before the item could be removed.'
-        : applyOperation(room, request.client, operation);
+      if (choosingAvatarColor && operation.instance !== room.instance) {
+        warning = 'The room changed. Choose your avatar color again.';
+      } else {
+        warning = removingFurniture && operation.instance !== room.instance
+          ? 'The room changed before the item could be removed.'
+          : applyOperation(room, request.client, operation);
+      }
     }
     const changed = request.instance !== room.instance || request.revision !== room.revision;
     const participants = [];
     for (const [id, member] of room.members) {
       if (id === request.client) continue;
       const position = time - member.lastSeen < positionTimeout ? member.position : null;
-      participants.push({ id, name: member.name, inApartment: position !== null, position });
+      const participant = { id, name: member.name, inApartment: position !== null, position };
+      if (member.avatarColor) participant.avatarColor = member.avatarColor;
+      participants.push(participant);
     }
     return {
       status: 200,
@@ -116,6 +133,8 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
         instance: room.instance, revision: room.revision, players: room.members.size, participants, apartmentUrl,
         changed, objects: changed ? [...room.objects.values()] : [], warning,
         furnitureEnabled: true, removeFurnitureEnabled: true, furniture: changed ? [...room.furniture.values()] : [],
+        timeOfDayEnabled: true, timeOfDay: room.timeOfDay,
+        avatarColors, avatarColor: member.avatarColor ?? '',
       },
     };
   }
@@ -153,6 +172,17 @@ function applyOperation(room, owner, operation) {
     }
   } else if (operation.kind === 'removeFurniture') {
     if (room.furniture.delete(operation.id)) room.revision++;
+  } else if (operation.kind === 'setAvatarColor') {
+    const color = operation.avatarColor;
+    const taken = [...room.members].some(([id, member]) => id !== owner && member.avatarColor === color);
+    if (taken) warning = 'That color was just taken. Choose another.';
+    else room.members.get(owner).avatarColor = color;
+  } else if (operation.kind === 'setTimeOfDay') {
+    const clamped = Math.max(0, Math.min(24, operation.timeOfDay));
+    if (room.timeOfDay !== clamped) {
+      room.timeOfDay = clamped;
+      room.revision++;
+    }
   } else if (operation.kind === 'furnish' && room.furniture.size >= maxFurniture) {
     warning = 'This room has reached its furniture limit.';
   } else if (operation.kind === 'place' && room.objects.size > 0) {
@@ -182,13 +212,20 @@ function validOperation(operation) {
     return typeof operation.instance === 'string' && operation.instance.length > 0 &&
       typeof operation.id === 'string' && furnitureId.test(operation.id);
   }
+  if (operation.kind === 'setTimeOfDay') {
+    return Number.isFinite(operation.timeOfDay) && operation.timeOfDay >= 0 && operation.timeOfDay <= 24;
+  }
+  if (operation.kind === 'setAvatarColor') {
+    return typeof operation.instance === 'string' && operation.instance.length > 0 &&
+      avatarColorHexes.has(operation.avatarColor);
+  }
   if (operation.kind !== 'place' && operation.kind !== 'furnish') return false;
   if (operation.kind === 'furnish' && !furnitureTypes.has(operation.item)) return false;
   const { position, rotation } = operation;
   if (!finiteAxes(position, ['x', 'y', 'z'], 200) || !finiteAxes(rotation, ['x', 'y', 'z', 'w'], 1.01)) {
     return false;
   }
-  if (operation.kind === 'furnish' && Math.abs(position.y) > 0.15) return false;
+  if (operation.kind === 'furnish' && (position.y < -2 || position.y > 50)) return false;
   return Math.hypot(rotation.x, rotation.y, rotation.z, rotation.w) > 0.5;
 }
 

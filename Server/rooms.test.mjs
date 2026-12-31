@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
@@ -12,6 +13,48 @@ const position = { x: 0.75, y: 0, z: 1.5 };
 const rotation = { x: 0, y: 0.6, z: 0, w: 0.8 };
 const place = sequence => ({ kind: 'place', sequence, position, rotation });
 const clear = sequence => ({ kind: 'clear', sequence });
+
+const voicePeer = room => ({ room, id: randomUUID(), token: randomUUID() });
+
+test('voice signaling delivers to one room, retries safely, and cleans up on leave', () => {
+  const { create, voice, sync } = createRooms();
+  const { room } = create().body;
+  const sender = voicePeer(room);
+  const recipient = voicePeer(room);
+  const outsider = voicePeer(create().body.room);
+  for (const peer of [sender, recipient, outsider]) {
+    assert.equal(voice({ ...peer, action: 'join' }).status, 200);
+  }
+  const poll = (peer, signals = [], after = 0) => voice({ ...peer, action: 'poll', after, signals });
+  assert.equal(poll({ ...recipient, token: sender.token }).status, 403);
+  assert.deepEqual(poll(sender).body.peers, [recipient.id]);
+  const offer = { to: recipient.id, sequence: 1, description: { type: 'offer', sdp: 'v=0' } };
+  assert.equal(poll(sender, [offer]).status, 200);
+  assert.equal(poll(sender, [offer]).status, 200);
+  assert.deepEqual(poll(outsider).body.signals, []);
+  const { signals } = poll(recipient).body;
+  assert.deepEqual(signals, [{ number: 1, from: sender.id, description: offer.description }]);
+  assert.deepEqual(poll(recipient).body.signals, signals);
+  assert.deepEqual(poll(recipient, [], 1).body.signals, []);
+  assert.equal(voice({ ...sender, action: 'leave' }).status, 200);
+  assert.deepEqual(poll(recipient, [], 1).body.peers, []);
+  assert.equal(poll(sender).status, 410);
+  assert.equal(sync({ room, client: alice, existingOnly: true }).status, 200);
+});
+
+test('voice capacity recovers when inactive participants expire', () => {
+  let time = 0;
+  const { create, voice } = createRooms(() => time);
+  const { room } = create().body;
+  const join = peer => voice({ ...peer, action: 'join' });
+  for (let i = 0; i < 6; i++) assert.equal(join(voicePeer(room)).status, 200);
+  const waiting = voicePeer(room);
+  assert.equal(join(waiting).status, 409);
+  time += 18_001;
+  assert.equal(join(waiting).status, 200);
+  assert.deepEqual(voice({ ...waiting, action: 'poll', after: 0, signals: [] }).body.peers, []);
+  assert.equal(join(voicePeer('MISSING')).status, 404);
+});
 
 test('simultaneous placement accepts one apartment, late joiners receive it, and rooms stay isolated', async t => {
   const server = createApp(tmpdir()).listen(0, '127.0.0.1');
@@ -85,9 +128,73 @@ test('furniture is shared in apartment coordinates and survives late joins witho
   const heartbeat = sync({ room, client: carol, revision: late.revision, instance: late.instance }).body;
   assert.equal(heartbeat.changed, false);
   assert.deepEqual(heartbeat.furniture, []);
-  assert.equal(sync({ room, client: carol, operation: furnish('plant', { ...position, y: 1 }) }).status, 400);
+  assert.equal(sync({ room, client: carol, operation: furnish('plant', { ...position, y: 3.9 }) }).status, 200);
+  assert.equal(sync({ room, client: carol, operation: furnish('plant', { ...position, y: 100 }) }).status, 400);
+  assert.equal(sync({ room, client: carol, operation: furnish('plant', { ...position, y: -5 }) }).status, 400);
   assert.equal(sync({ room, client: carol, operation: furnish('sofa', position) }).status, 400);
   assert.deepEqual(sync({ room: 'OTHER', client: carol }).body.furniture, []);
+});
+
+test('removing one piece updates every player and preserves other furniture and the apartment', () => {
+  const apartmentUrl = 'https://example.com/apartment.glb';
+  const { sync } = createRooms(Date.now, apartmentUrl);
+  const request = { room: 'FURNISHED', client: alice };
+  const other = { ...request, client: bob };
+  const furnish = (item, sequence) => ({ kind: 'furnish', item, sequence, position, rotation });
+  const legacyApartment = sync({ ...request, operation: place(1) }).body;
+  const independent = sync({ ...request, room: 'OTHER', operation: furnish('plant', 1) }).body;
+  sync({ ...request, operation: furnish('chair', 2) });
+  const tablePlacement = furnish('table', 1);
+  const before = sync({ ...other, operation: tablePlacement }).body;
+  assert.equal(before.removeFurnitureEnabled, true);
+  const [chair, table] = before.furniture;
+  assert.equal(table.item, 'table');
+
+  const removeTable = { kind: 'removeFurniture', id: table.id, instance: before.instance, sequence: 3 };
+  const removed = sync({ ...request, instance: before.instance, revision: before.revision, operation: removeTable }).body;
+  assert.equal(removed.revision, before.revision + 1);
+  assert.deepEqual(removed.furniture, [chair]);
+  assert.deepEqual(removed.objects, legacyApartment.objects);
+  assert.equal(removed.apartmentUrl, apartmentUrl);
+  assert.equal(removed.players, 2);
+
+  const missedPlacementReply = sync({ ...other, instance: before.instance, revision: before.revision, operation: tablePlacement }).body;
+  assert.equal(missedPlacementReply.changed, true);
+  assert.deepEqual(missedPlacementReply.furniture, [chair]);
+  assert.deepEqual(sync({ ...request, client: carol }).body.furniture, [chair]);
+  assert.deepEqual(sync({ ...request, room: 'OTHER' }).body.furniture, independent.furniture);
+
+  const after = sync({ ...other, operation: furnish('table', 2) }).body;
+  const retry = sync({ ...request, operation: removeTable }).body;
+  assert.equal(retry.revision, after.revision);
+  assert.deepEqual(retry.furniture, after.furniture);
+
+  const removeChair = { ...removeTable, id: chair.id, sequence: 4 };
+  const next = sync({ ...other, operation: removeChair }).body;
+  assert.deepEqual(next.furniture, [after.furniture[1]]);
+  const alreadyRemoved = sync({ ...request, operation: removeChair }).body;
+  assert.equal(alreadyRemoved.revision, next.revision);
+  assert.deepEqual(alreadyRemoved.furniture, next.furniture);
+  assert.equal(sync({ ...request, operation: { ...removeTable, id: '' } }).status, 400);
+  assert.equal(sync({ ...request, operation: { ...removeTable, kind: 'clearFurniture' } }).status, 400);
+});
+
+test('a delayed removal cannot delete an item with the same ID in a replacement room', () => {
+  let time = 0;
+  const { sync } = createRooms(() => time);
+  const request = { room: 'ROOM', client: alice };
+  const placePlant = { ...request, client: bob, operation: { kind: 'furnish', item: 'plant', sequence: 1, position, rotation } };
+  const old = sync(placePlant).body;
+  const removal = { kind: 'removeFurniture', id: old.furniture[0].id, instance: old.instance, sequence: 1 };
+  time += 30 * 60_000;
+  assert.equal(sync({ ...request, operation: removal }).status, 404);
+
+  const replacement = sync(placePlant).body;
+  assert.notEqual(replacement.instance, old.instance);
+  assert.equal(replacement.furniture[0].id, removal.id);
+  const staleRemoval = sync({ ...request, instance: replacement.instance, operation: removal }).body;
+  assert.match(staleRemoval.warning, /room changed/i);
+  assert.deepEqual(staleRemoval.furniture, replacement.furniture);
 });
 
 test('room presence expires before objects, and an expired room resets stale snapshots', () => {
@@ -103,6 +210,98 @@ test('room presence expires before objects, and an expired room resets stale sna
   assert.notEqual(third.instance, second.instance);
   assert.equal(third.changed, true);
   assert.deepEqual(third.objects, []);
+});
+
+test('named player positions update independently of furniture and stay inside their room', () => {
+  let time = 0;
+  const { sync } = createRooms(() => time);
+  const room = 'SHARED';
+  const livingRoom = { x: 5.25, y: 1.55, z: 3.85 };
+  const kitchen = { x: 1, y: 1.55, z: 1.25 };
+  const aliceStart = sync({ room, client: alice, playerName: 'Alice', inApartment: true, playerPosition: livingRoom }).body;
+  assert.deepEqual(aliceStart.participants, []);
+
+  const bobRequest = { room, client: bob, playerName: ' Bob ', inApartment: true, playerPosition: kitchen };
+  const bobStart = sync(bobRequest).body;
+  assert.deepEqual(bobStart.participants, [{ id: alice, name: 'Alice', inApartment: true, position: livingRoom }]);
+
+  const move = sync({ room, client: alice, playerName: 'Alice', inApartment: true, playerPosition: kitchen,
+    instance: aliceStart.instance, revision: aliceStart.revision }).body;
+  assert.equal(move.changed, false);
+  assert.deepEqual(move.participants, [{ id: bob, name: 'Bob', inApartment: true, position: kitchen }]);
+  const bobPlaces = sync({ ...bobRequest, operation: { kind: 'furnish', item: 'chair', sequence: 1, position, rotation } }).body;
+  assert.deepEqual(bobPlaces.participants[0].position, kitchen);
+  assert.equal(bobPlaces.furniture.length, 1);
+  assert.deepEqual(sync({ room: 'ELSEWHERE', client: carol }).body.participants, []);
+
+  const bobOutside = sync({ ...bobRequest, inApartment: false }).body;
+  assert.equal(bobOutside.players, 2);
+  const watcher = { room, client: carol };
+  const outside = sync(watcher).body.participants.find(player => player.id === bob);
+  assert.deepEqual(outside, { id: bob, name: 'Bob', inApartment: false, position: null });
+  assert.match(sync(bobRequest).body.participants.find(player => player.id === carol).name, /^Guest CCCC$/);
+  const invalid = sync({ ...bobRequest, playerPosition: { ...kitchen, y: 1000 } });
+  assert.equal(invalid.status, 200);
+  assert.equal(sync(watcher).body.participants.find(player => player.id === bob).inApartment, false);
+
+  time += 6_001;
+  assert.equal(sync(watcher).body.participants.find(player => player.id === alice).inApartment, false);
+  time += 45_000;
+  assert.deepEqual(sync(watcher).body.participants, []);
+});
+
+test('avatar colors are exclusive, synchronized, and released when a player switches colors', async t => {
+  const server = createApp(tmpdir()).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/room/sync';
+  async function poll(client, operation, room = 'COLORS') {
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room, client, operation }),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  const start = await poll(alice);
+  const [first, second] = start.avatarColors.map(color => color.hex);
+  const choose = (avatarColor, sequence, instance = start.instance) =>
+    ({ kind: 'setAvatarColor', avatarColor, sequence, instance });
+  const claim = choose(first, 1);
+  const contenders = [alice, bob];
+  const attempts = await Promise.all(contenders.map(client => poll(client, claim)));
+  const winner = attempts.findIndex(snapshot => snapshot.avatarColor === first);
+  assert.ok(winner >= 0);
+  const loser = 1 - winner;
+  assert.equal(attempts[loser].avatarColor, '');
+  assert.match(attempts[loser].warning, /taken/i);
+  assert.equal((await poll(contenders[loser], claim)).warning, attempts[loser].warning);
+  const lateJoiner = await poll(carol);
+  assert.equal(lateJoiner.participants.find(player => player.id === contenders[winner]).avatarColor, first);
+
+  assert.equal((await poll(contenders[winner], choose(second, 2))).avatarColor, second);
+  assert.equal((await poll(contenders[loser], choose(first, 2))).avatarColor, first);
+  const otherRoom = await poll(carol, undefined, 'OTHER');
+  assert.equal((await poll(carol, choose(first, 1, otherRoom.instance), 'OTHER')).avatarColor, first);
+});
+
+test('avatar colors expire with presence and stale requests cannot claim colors in a replacement room', () => {
+  let time = 0;
+  const { sync } = createRooms(() => time);
+  const room = 'COLORS';
+  const start = sync({ room, client: alice }).body;
+  const color = start.avatarColors[0].hex;
+  const choose = (sequence, avatarColor = color) => ({ kind: 'setAvatarColor', sequence, instance: start.instance, avatarColor });
+  assert.equal(sync({ room, client: alice, operation: choose(1, '#123456') }).status, 400);
+  assert.equal(sync({ room, client: alice, operation: choose(1) }).body.avatarColor, color);
+  time += 45_001;
+  assert.equal(sync({ room, client: bob, operation: choose(1) }).body.avatarColor, color);
+  time += 30 * 60_000;
+  const replacement = sync({ room, client: bob }).body;
+  assert.notEqual(replacement.instance, start.instance);
+  const stale = sync({ room, client: alice, operation: choose(2) }).body;
+  assert.match(stale.warning, /room changed/i);
+  assert.equal(stale.avatarColor, '');
 });
 
 test('invalid operations are rejected before changing state', () => {
@@ -183,4 +382,38 @@ test('the room API shares its HTTPS apartment URL with every client', async t =>
     assert.equal(response.status, 200);
     assert.equal((await response.json()).apartmentUrl, modelUrl);
   }
+});
+
+test('timeOfDay updates sync to all players in the same room and to late joiners', () => {
+  const { sync } = createRooms();
+  const room = 'SUN-ROOM';
+  const initial = sync({ room, client: alice }).body;
+  assert.equal(initial.timeOfDayEnabled, true);
+  assert.equal(initial.timeOfDay, 16.5);
+
+  const night = sync({
+    room, client: alice, instance: initial.instance, revision: initial.revision,
+    operation: { kind: 'setTimeOfDay', sequence: 1, timeOfDay: 22.5 },
+  }).body;
+  assert.equal(night.changed, true);
+  assert.equal(night.timeOfDay, 22.5);
+  assert.equal(night.revision, initial.revision + 1);
+
+  const bobView = sync({ room, client: bob }).body;
+  assert.equal(bobView.timeOfDay, 22.5);
+
+  const morning = sync({
+    room, client: bob, instance: bobView.instance, revision: bobView.revision,
+    operation: { kind: 'setTimeOfDay', sequence: 1, timeOfDay: 7.25 },
+  }).body;
+  assert.equal(morning.timeOfDay, 7.25);
+
+  const aliceUpdate = sync({ room, client: alice, instance: night.instance, revision: night.revision }).body;
+  assert.equal(aliceUpdate.changed, true);
+  assert.equal(aliceUpdate.timeOfDay, 7.25);
+
+  // Room isolation and bounds validation
+  assert.equal(sync({ room: 'OTHER-SUN', client: carol }).body.timeOfDay, 16.5);
+  assert.equal(sync({ room, client: alice, operation: { kind: 'setTimeOfDay', sequence: 2, timeOfDay: 25 } }).status, 400);
+  assert.equal(sync({ room, client: alice, operation: { kind: 'setTimeOfDay', sequence: 2, timeOfDay: -1 } }).status, 400);
 });

@@ -29,9 +29,10 @@ export function createApp(buildDirectory, webOrigin = process.env.WEB_MULTIPLAYE
       const roomAction = roomRoutes.get(url.pathname);
       const apartmentMetadata = url.pathname === '/api/room/apartment';
       if (webOrigin && (roomAction || apartmentMetadata || url.pathname === '/api/room/health')) {
+        const allowedOrigins = webOrigin.split(',').map((o) => o.trim()).filter(Boolean);
         res.setHeader('Vary', 'Origin');
-        if (req.headers.origin === webOrigin) {
-          res.setHeader('Access-Control-Allow-Origin', webOrigin);
+        if (req.headers.origin && allowedOrigins.includes(req.headers.origin)) {
+          res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
           if (req.method === 'OPTIONS') {
             res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
             res.setHeader('Access-Control-Allow-Headers', 'Content-Type');

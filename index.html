@@ -125,11 +125,11 @@
 
     <script>
       var buildUrl = "Build";
-      var loaderUrl = buildUrl + "/Build.loader.js";
+      var loaderUrl = buildUrl + "/b9a584b53ea75822af2b8e49c40b24da.loader.js";
       var config = {
-        dataUrl: buildUrl + "/Build.data",
-        frameworkUrl: buildUrl + "/Build.framework.js",
-        codeUrl: buildUrl + "/Build.wasm",
+        dataUrl: buildUrl + "/26908ef912f87e128282129c4d243dab.data",
+        frameworkUrl: buildUrl + "/a826e716520aed0777beb240ab204082.framework.js",
+        codeUrl: buildUrl + "/586e9aff3a2cc46844277b70651d0ee8.wasm",
         streamingAssetsUrl: "StreamingAssets",
         companyName: "Graphix Eye",
         productName: "Web Multiplayer",
@@ -177,8 +177,6 @@
       var sceneReady = false;
       var selectedRoom = "";
       var selectedServer = "";
-      var usingUnityLobby = false;
-      var lastPlayerName = "";
       var interiorState = 0;
       var sceneVoiceReady = false;
       var sentVoiceState = "";
@@ -190,7 +188,7 @@
       }) : null;
 
       function publishVoiceState() {
-        // Send after the current Unity callback returns and skip unchanged polling updates.
+        // Wait for the current Unity callback to return, and skip unchanged polling updates.
         queueMicrotask(function () {
           if (!sceneVoiceReady || !unityInstance) return;
           var json = JSON.stringify(voiceState);
@@ -201,7 +199,8 @@
       }
 
       window.webMultiplayerUseVoiceMic = function () {
-        if (!sceneVoiceReady || !selectedRoom || !voice || voiceState.busy) return;
+        if (!sceneVoiceReady || !selectedRoom || !voice || voiceState.busy ||
+            !document.body.classList.contains("webar-interior-visible")) return;
         if (voice.micState) voice.toggleMic();
         else voice.join(selectedServer, selectedRoom);
       };
@@ -528,28 +527,6 @@
       var invitedRoom = (roomUrl.searchParams.get("room") || "").toUpperCase();
       if (roomPattern.test(invitedRoom)) roomInput.value = invitedRoom;
 
-      function sendUnityLobbyDefaults() {
-        if (!unityInstance || !usingUnityLobby || selectedRoom) return;
-        var code = (roomUrl.searchParams.get("room") || "").toUpperCase();
-        unityInstance.SendMessage("RoomLobby", "SetWebLobbyDefaults", JSON.stringify({
-          room: roomPattern.test(code) ? code : "", playerName: lastPlayerName
-        }));
-      }
-
-      window.webMultiplayerLobbyReady = function () {
-        usingUnityLobby = true;
-        sceneReady = false;
-        sceneVoiceReady = false;
-        landingScreen.classList.add("is-hidden");
-        setTimeout(sendUnityLobbyDefaults, 0);
-      };
-
-      window.webMultiplayerLobbySelect = function (create, code, name) {
-        if (!unityInstance || createRoomButton.disabled || selectedRoom) return false;
-        selectRoom(create ? "create" : "join", code, name, true);
-        return true;
-      };
-
       window.webMultiplayerSceneReady = function (supportsSceneVoice) {
         sceneReady = true;
         sceneVoiceReady = !!supportsSceneVoice;
@@ -569,9 +546,9 @@
         updateARButtonState();
       };
 
-      async function selectRoom(action, code, name, fromUnity) {
+      async function selectRoom(action, code) {
         if (!unityInstance || createRoomButton.disabled) return;
-        var playerName = (name ?? playerNameInput.value).trim();
+        var playerName = playerNameInput.value.trim();
         createRoomButton.disabled = true;
         joinRoomButton.disabled = true;
         playerNameInput.disabled = true;
@@ -604,7 +581,6 @@
           }
           selectedRoom = result.room;
           selectedServer = server.origin;
-          lastPlayerName = playerName;
           interiorState = 0;
           roomInput.value = selectedRoom;
           currentRoomCode.textContent = selectedRoom;
@@ -612,7 +588,6 @@
           window.history.replaceState(null, "", roomUrl);
           roomMenu.hidden = true;
           selectedRoomPanel.hidden = false;
-          landingScreen.classList.remove("is-hidden");
           changeRoomButton.disabled = !sceneReady;
           roomStatus.textContent = sceneReady ? "" : "Opening AR scene…";
           var selection = JSON.stringify({ room: selectedRoom, server: server.origin, playerName: playerName });
@@ -629,8 +604,6 @@
           createRoomButton.disabled = false;
           joinRoomButton.disabled = false;
           playerNameInput.disabled = false;
-          if (fromUnity && !selectedRoom)
-            unityInstance.SendMessage("RoomLobby", "SetWebLobbyError", roomStatus.textContent);
         }
       }
 
@@ -652,6 +625,7 @@
       });
       changeRoomButton.addEventListener("click", function () {
         voice?.leave();
+        unityInstance.SendMessage("AR_HUD_Canvas", "LeaveRoom");
         selectedRoom = "";
         selectedServer = "";
         interiorState = 0;
@@ -663,15 +637,7 @@
         roomStatus.textContent = "";
         hideNotice();
         updateARButtonState();
-        if (usingUnityLobby) {
-          sceneReady = false;
-          sceneVoiceReady = false;
-          landingScreen.classList.add("is-hidden");
-          unityInstance.SendMessage("AR_HUD_Canvas", "ReturnToOpeningScene");
-        } else {
-          unityInstance.SendMessage("AR_HUD_Canvas", "LeaveRoom");
-          roomInput.focus();
-        }
+        roomInput.focus();
       });
       window.addEventListener("pagehide", function () { voice?.leave(); });
       copyRoomButton.addEventListener("click", async function () {
@@ -709,8 +675,7 @@
         }).then(function (instance) {
           unityInstance = instance;
           loadingScreen.classList.add("is-hidden");
-          landingScreen.classList.toggle("is-hidden", usingUnityLobby && !selectedRoom);
-          sendUnityLobbyDefaults();
+          landingScreen.classList.remove("is-hidden");
 
           // Actively probe native WebXR AR support (covers iOS Safari, older Android browsers, and
           // in-app WebViews where onARSupportedCheck may not fire or navigator.xr rejects/hangs).

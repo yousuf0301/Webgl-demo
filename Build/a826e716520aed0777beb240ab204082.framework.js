@@ -7047,17 +7047,6 @@ async function createWasm() {
       if (typeof window.webMultiplayerLeaveVoice === "function") window.webMultiplayerLeaveVoice();
     }
 
-  function _WebMultiplayerLobbyReady() {
-      if (typeof window.webMultiplayerLobbyReady !== "function") return 0;
-      window.webMultiplayerLobbyReady();
-      return 1;
-    }
-
-  function _WebMultiplayerLobbySelect(create, code, playerName) {
-      if (typeof window.webMultiplayerLobbySelect !== "function") return 0;
-      return window.webMultiplayerLobbySelect(!!create, UTF8ToString(code), UTF8ToString(playerName)) ? 1 : 0;
-    }
-
   function _WebMultiplayerReadExternalPosition(destination) {
       var position = window.webMultiplayerExternalPosition;
       if (!position) return 0;
@@ -19067,10 +19056,6 @@ var wasmImports = {
   WebMultiplayerInteriorState: _WebMultiplayerInteriorState,
   /** @export */
   WebMultiplayerLeaveVoice: _WebMultiplayerLeaveVoice,
-  /** @export */
-  WebMultiplayerLobbyReady: _WebMultiplayerLobbyReady,
-  /** @export */
-  WebMultiplayerLobbySelect: _WebMultiplayerLobbySelect,
   /** @export */
   WebMultiplayerReadExternalPosition: _WebMultiplayerReadExternalPosition,
   /** @export */

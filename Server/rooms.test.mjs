@@ -304,6 +304,47 @@ test('avatar colors expire with presence and stale requests cannot claim colors 
   assert.equal(stale.avatarColor, '');
 });
 
+test('avatar headwear is exclusive per room and becomes available when removed or changed', () => {
+  const { sync } = createRooms();
+  const room = 'HEADWEAR';
+  const poll = (client, operation) => sync({ room, client, operation });
+  const start = poll(alice).body;
+  const color = start.avatarColors[0].hex;
+  const wear = (avatarHeadwear, sequence, instance = start.instance) =>
+    ({ kind: 'setAvatarHeadwear', instance, sequence, avatarHeadwear });
+
+  assert.equal(start.avatarHeadwearEnabled, true);
+  assert.equal(start.avatarHeadwear, 'none');
+  assert.equal(poll(alice, { kind: 'setAvatarColor', instance: start.instance, sequence: 1, avatarColor: color }).status, 200);
+  assert.equal(poll(alice, wear('cap', 2)).body.avatarHeadwear, 'cap');
+  assert.equal(poll(bob, wear('hat', 1)).body.avatarHeadwear, 'hat');
+  const rejectedCap = poll(bob, wear('cap', 2)).body;
+  assert.match(rejectedCap.warning, /taken/i);
+  assert.equal(rejectedCap.avatarHeadwear, 'hat');
+  const rejectedHat = poll(alice, wear('hat', 3)).body;
+  assert.match(rejectedHat.warning, /taken/i);
+  assert.equal(rejectedHat.avatarHeadwear, 'cap');
+  const choices = poll(carol).body.participants;
+  assert.deepEqual(choices.map(player => player.avatarHeadwear), ['cap', 'hat']);
+  assert.equal(choices.find(player => player.id === alice).avatarColor, color);
+  assert.equal(poll(alice, wear('none', 4)).body.avatarHeadwear, 'none');
+  assert.equal(poll(carol, wear('none', 1)).body.warning, '');
+  assert.match(poll(bob, wear('cap', 2)).body.warning, /taken/i);
+  assert.equal(poll(bob, wear('cap', 3)).body.avatarHeadwear, 'cap');
+  assert.equal(poll(carol, wear('hat', 2)).body.avatarHeadwear, 'hat');
+  assert.equal(poll(alice, wear('cap', 2)).body.avatarHeadwear, 'none');
+  assert.equal(poll(alice, wear('unknown', 5)).status, 400);
+  const stale = poll(alice, wear('hat', 5, 'expired-room')).body;
+  assert.match(stale.warning, /room changed/i);
+  assert.equal(stale.avatarHeadwear, 'none');
+  assert.equal(stale.avatarColor, color);
+  assert.equal(poll(bob).body.participants.find(player => player.id === alice).avatarHeadwear, undefined);
+
+  const otherRoom = sync({ room: 'OTHER-HEADWEAR', client: alice }).body;
+  const otherCap = sync({ room: 'OTHER-HEADWEAR', client: alice, operation: wear('cap', 1, otherRoom.instance) }).body;
+  assert.equal(otherCap.avatarHeadwear, 'cap');
+});
+
 test('invalid operations are rejected before changing state', () => {
   const { sync: rooms } = createRooms();
   const request = { room: 'ROOM', client: alice };

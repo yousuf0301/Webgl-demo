@@ -17,6 +17,7 @@ const avatarColors = [
   { name: 'Yellow', hex: '#F3CD50' }, { name: 'White', hex: '#EFEDF2' },
 ];
 const avatarColorHexes = new Set(avatarColors.map(color => color.hex));
+const avatarHeadwearStyles = new Set(['none', 'cap', 'hat']);
 const roomCode = /^[A-Z0-9-]{3,20}$/;
 const clientId = /^[a-f0-9]{32}$/;
 const furnitureId = /^[a-f0-9]{32}-[1-9][0-9]{0,15}$/;
@@ -80,10 +81,10 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
     const time = now();
     prune(time);
     const removingFurniture = operation?.kind === 'removeFurniture';
-    const choosingAvatarColor = operation?.kind === 'setAvatarColor';
+    const customizingAvatar = operation?.kind === 'setAvatarColor' || operation?.kind === 'setAvatarHeadwear';
     let room = rooms.get(request.room);
     if (!room) {
-      if (request.existingOnly === true || removingFurniture || choosingAvatarColor) {
+      if (request.existingOnly === true || removingFurniture || customizingAvatar) {
         return { status: 404, body: { error: 'This room has ended. Return to the menu to join or create a room.' } };
       }
       if (rooms.size >= maxRooms) return { status: 503, body: { error: 'Room capacity reached.' } };
@@ -100,18 +101,20 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
       const { x, y, z } = request.playerPosition;
       position = { x, y, z };
     }
+    const previousMember = room.members.get(request.client);
     const member = {
       name: name || `Guest ${request.client.slice(0, 4).toUpperCase()}`,
       position, lastSeen: time,
-      avatarColor: room.members.get(request.client)?.avatarColor,
+      avatarColor: previousMember?.avatarColor,
+      avatarHeadwear: previousMember?.avatarHeadwear,
     };
     room.members.set(request.client, member);
     room.lastSeen = time;
 
     let warning = '';
     if (operation != null) {
-      if (choosingAvatarColor && operation.instance !== room.instance) {
-        warning = 'The room changed. Choose your avatar color again.';
+      if (customizingAvatar && operation.instance !== room.instance) {
+        warning = 'The room changed. Choose your avatar options again.';
       } else {
         warning = removingFurniture && operation.instance !== room.instance
           ? 'The room changed before the item could be removed.'
@@ -125,6 +128,7 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
       const position = time - member.lastSeen < positionTimeout ? member.position : null;
       const participant = { id, name: member.name, inApartment: position !== null, position };
       if (member.avatarColor) participant.avatarColor = member.avatarColor;
+      if (member.avatarHeadwear && member.avatarHeadwear !== 'none') participant.avatarHeadwear = member.avatarHeadwear;
       participants.push(participant);
     }
     return {
@@ -135,6 +139,7 @@ export function createRooms(now = Date.now, apartmentUrl = '') {
         furnitureEnabled: true, removeFurnitureEnabled: true, furniture: changed ? [...room.furniture.values()] : [],
         timeOfDayEnabled: true, timeOfDay: room.timeOfDay,
         avatarColors, avatarColor: member.avatarColor ?? '',
+        avatarHeadwearEnabled: true, avatarHeadwear: member.avatarHeadwear ?? 'none',
       },
     };
   }
@@ -177,6 +182,11 @@ function applyOperation(room, owner, operation) {
     const taken = [...room.members].some(([id, member]) => id !== owner && member.avatarColor === color);
     if (taken) warning = 'That color was just taken. Choose another.';
     else room.members.get(owner).avatarColor = color;
+  } else if (operation.kind === 'setAvatarHeadwear') {
+    const style = operation.avatarHeadwear;
+    const taken = style !== 'none' && [...room.members].some(([id, member]) => id !== owner && member.avatarHeadwear === style);
+    if (taken) warning = 'That headwear was just taken. Choose another.';
+    else room.members.get(owner).avatarHeadwear = style;
   } else if (operation.kind === 'setTimeOfDay') {
     const clamped = Math.max(0, Math.min(24, operation.timeOfDay));
     if (room.timeOfDay !== clamped) {
@@ -218,6 +228,10 @@ function validOperation(operation) {
   if (operation.kind === 'setAvatarColor') {
     return typeof operation.instance === 'string' && operation.instance.length > 0 &&
       avatarColorHexes.has(operation.avatarColor);
+  }
+  if (operation.kind === 'setAvatarHeadwear') {
+    return typeof operation.instance === 'string' && operation.instance.length > 0 &&
+      avatarHeadwearStyles.has(operation.avatarHeadwear);
   }
   if (operation.kind !== 'place' && operation.kind !== 'furnish') return false;
   if (operation.kind === 'furnish' && !furnitureTypes.has(operation.item)) return false;
